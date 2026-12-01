@@ -1,0 +1,53 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || userDoc().role == 'parent');
+      allow write: if false;
+    }
+
+    match /classes/{classId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && userDoc().role == 'teacher';
+    }
+
+    match /classes/{classId}/assignments/{assignmentId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && userDoc().role == 'teacher';
+      allow update: if isSignedIn();
+    }
+
+    match /grades/{gradeId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && userDoc().role == 'teacher';
+      allow delete: if false;
+    }
+
+    match /attendance/{attendanceId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && userDoc().role == 'teacher';
+    }
+
+    match /announcements/{announcementId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && userDoc().role == 'teacher';
+      allow update, delete: if false;
+    }
+
+    match /threads/{threadId} {
+      allow read, write: if isSignedIn();
+      match /messages/{messageId} {
+        allow read, create: if isSignedIn();
+        allow update, delete: if false;
+      }
+    }
+  }
+}

@@ -13,6 +13,7 @@ class HomeShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppStateScope.of(context);
     final user = app.currentUser!;
+
     switch (user.role) {
       case UserRole.teacher:
         return const TeacherHome();
@@ -20,6 +21,8 @@ class HomeShell extends StatelessWidget {
         return const StudentHome();
       case UserRole.parent:
         return const ParentHome();
+      case UserRole.school:
+        return const TeacherHome();
     }
   }
 }
@@ -40,8 +43,6 @@ class AppScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final app = AppStateScope.of(context);
-    final user = app.currentUser!;
     return Scaffold(
       appBar: AppBar(
         title: Text(title),
@@ -51,6 +52,7 @@ class AppScaffold extends StatelessWidget {
             tooltip: 'خروج',
             icon: const Icon(Icons.logout),
             onPressed: () {
+              final app = AppStateScope.of(context);
               app.logout();
               Navigator.of(context).pushReplacement(
                 MaterialPageRoute(builder: (_) => const LoginScreen()),

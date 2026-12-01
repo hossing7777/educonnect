@@ -18,11 +18,6 @@ class AppState extends ChangeNotifier {
     _seed();
   }
 
-  static AppState of(BuildContext context) {
-    return context
-        .dependOnInheritedWidgetOfExactType<AppStateScope>()!
-        .state;
-  }
 
   AppUser? userById(String id) => _users[id];
   SchoolClass classById(String id) => _classes[id]!;
@@ -358,7 +353,7 @@ class AppState extends ChangeNotifier {
       resourceUrl: 'https://example.com/math.pdf',
     ));
 
-    _grades.add(const Grade(
+    _grades.add(Grade(
       id: 'g1',
       classId: 'c1',
       studentId: 'u2',
@@ -435,4 +430,10 @@ class AppStateScope extends InheritedNotifier<AppState> {
   }) : super(notifier: state);
 
   AppState get state => notifier!;
+
+  static AppState of(BuildContext context) {
+    return context
+        .dependOnInheritedWidgetOfExactType<AppStateScope>()!
+        .state;
+  }
 }

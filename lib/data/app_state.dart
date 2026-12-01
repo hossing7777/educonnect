@@ -1,16 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:educonnect/data/models.dart';
-import 'package:educonnect/services/backend_service.dart';
-import 'package:educonnect/services/notification_service.dart';
 
 class AppState extends ChangeNotifier {
-  AppState({BackendService? backend, NotificationService? notifications})
-      : backend = backend ?? InMemoryBackend(),
-        notificationService = notifications ?? NotificationService();
-
-  final BackendService backend;
-  final NotificationService notificationService;
-
   final Map<String, AppUser> _users = {};
   final Map<String, SchoolClass> _classes = {};
   final List<Assignment> _assignments = [];
@@ -22,29 +13,33 @@ class AppState extends ChangeNotifier {
   final List<AppNotification> _notifications = [];
 
   AppUser? currentUser;
-  bool cloudSyncEnabled = false;
 
-  static AppStateScope of(BuildContext context) {
-    return context.dependOnInheritedWidgetOfExactType<AppStateScope>()!.state;
+  AppState() {
+    _seed();
+  }
+
+  static AppState of(BuildContext context) {
+    return context
+        .dependOnInheritedWidgetOfExactType<AppStateScope>()!
+        .state;
   }
 
   AppUser? userById(String id) => _users[id];
-  List<SchoolClass> get classes => _classes.values.toList();
+  SchoolClass classById(String id) => _classes[id]!;
+
   List<Assignment> get assignments => List.unmodifiable(_assignments);
   List<Grade> get grades => List.unmodifiable(_grades);
   List<AttendanceRecord> get attendance => List.unmodifiable(_attendance);
   List<Announcement> get announcements => List.unmodifiable(_announcements);
   List<MessageThread> get threads => List.unmodifiable(_threads);
+
   List<AppNotification> notificationsFor(String userId) =>
       _notifications.where((n) => n.userId == userId).toList();
 
-  SchoolClass classById(String id) => _classes[id]!;
-
   List<Assignment> assignmentsForUser(AppUser user) {
-    if (user.role == UserRole.teacher) {
-      return _assignments.where((a) => a.teacherId == user.id).toList();
-    }
-    final classIds = user.role == UserRole.student ? user.classIds : _childClassIds(user);
+    final classIds = user.role == UserRole.teacher || user.role == UserRole.student
+        ? user.classIds
+        : _childClassIds(user);
     return _assignments.where((a) => classIds.contains(a.classId)).toList();
   }
 
@@ -58,23 +53,24 @@ class AppState extends ChangeNotifier {
 
   List<AttendanceRecord> attendanceForUser(AppUser user) {
     if (user.role == UserRole.teacher) {
-      return _attendance.where((a) => a.classId == (user.classIds.firstOrNull ?? '')).toList();
+      final classId = user.classIds.firstOrNull ?? '';
+      return _attendance.where((a) => a.classId == classId).toList();
     }
     final ids = user.role == UserRole.student ? [user.id] : user.childIds;
     return _attendance.where((a) => ids.contains(a.studentId)).toList();
   }
 
   List<Announcement> announcementsForUser(AppUser user) {
-    final classIds = user.role == UserRole.teacher
+    final classIds = user.role == UserRole.teacher || user.role == UserRole.student
         ? user.classIds
-        : user.role == UserRole.student
-            ? user.classIds
-            : _childClassIds(user);
+        : _childClassIds(user);
     return _announcements.where((a) => classIds.contains(a.classId)).toList();
   }
 
   List<MessageThread> threadsForUser(AppUser user) {
-    return _threads.where((t) => t.participantIds.contains(user.id)).toList();
+    return _threads
+        .where((t) => t.participantIds.contains(user.id))
+        .toList();
   }
 
   List<Message> messagesInThread(String threadId) {
@@ -88,25 +84,18 @@ class AppState extends ChangeNotifier {
         .toList();
   }
 
-  Future<bool> login(String email, String password) async {
-    if (!cloudSyncEnabled) {
-      if (password != '123456') return false;
-      final user = _users.values.where((u) => u.email == email).firstOrNull;
-      if (user == null) return false;
-      currentUser = user;
-      notifyListeners();
-      return true;
-    }
-    final user = await backend.signIn(email: email, password: password);
+  bool login(String email, String password) {
+    if (password != '123456') return false;
+    final user = _users.values
+        .where((u) => u.email == email)
+        .firstOrNull;
     if (user == null) return false;
     currentUser = user;
-    await notificationService.initialize();
     notifyListeners();
     return true;
   }
 
-  Future<void> logout() async {
-    if (cloudSyncEnabled) await backend.signOut();
+  void logout() {
     currentUser = null;
     notifyListeners();
   }
@@ -119,7 +108,7 @@ class AppState extends ChangeNotifier {
     String resourceUrl = '',
   }) {
     final id = 'a${_assignments.length + 1}';
-    final assignment = Assignment(
+    _assignments.add(Assignment(
       id: id,
       classId: classId,
       teacherId: currentUser!.id,
@@ -127,16 +116,15 @@ class AppState extends ChangeNotifier {
       description: description,
       dueDate: dueDate,
       resourceUrl: resourceUrl,
-    );
-    _assignments.add(assignment);
-    if (cloudSyncEnabled) {
-      backend.createAssignment(assignment);
-    }
+    ));
+
     final schoolClass = _classes[classId]!;
     for (final studentId in schoolClass.studentIds) {
-      _pushNotification(studentId, 'تکلیف جدید', title);
-      final parent = _users.values.where((u) => u.childIds.contains(studentId)).firstOrNull;
-      if (parent != null) _pushNotification(parent.id, 'تکلیف جدید', title);
+      _notify(studentId, 'تکلیف جدید', title);
+      final parent = _users.values
+          .where((u) => u.childIds.contains(studentId))
+          .firstOrNull;
+      if (parent != null) _notify(parent.id, 'تکلیف جدید', title);
     }
     notifyListeners();
     return id;
@@ -145,13 +133,14 @@ class AppState extends ChangeNotifier {
   void submitAssignment(String assignmentId, String answer) {
     final index = _assignments.indexWhere((a) => a.id == assignmentId);
     if (index < 0 || currentUser == null) return;
+
     final old = _assignments[index];
     final submission = AssignmentSubmission(
       studentId: currentUser!.id,
       answer: answer,
       submittedAt: DateTime.now(),
     );
-    final submissions = {...old.submissions, currentUser!.id: submission};
+
     _assignments[index] = Assignment(
       id: old.id,
       classId: old.classId,
@@ -160,12 +149,10 @@ class AppState extends ChangeNotifier {
       description: old.description,
       dueDate: old.dueDate,
       resourceUrl: old.resourceUrl,
-      submissions: submissions,
+      submissions: {...old.submissions, currentUser!.id: submission},
     );
-    if (cloudSyncEnabled) {
-      backend.submitAssignment(assignmentId: assignmentId, answer: answer);
-    }
-    _pushNotification(old.teacherId, 'پاسخ تکلیف', 'پاسخ «${old.title}» ثبت شد.');
+
+    _notify(old.teacherId, 'پاسخ تکلیف', 'پاسخ «${old.title}» ثبت شد.');
     notifyListeners();
   }
 
@@ -176,7 +163,7 @@ class AppState extends ChangeNotifier {
     required double score,
     required double maxScore,
   }) {
-    final grade = Grade(
+    _grades.add(Grade(
       id: 'g${_grades.length + 1}',
       classId: classId,
       studentId: studentId,
@@ -185,12 +172,15 @@ class AppState extends ChangeNotifier {
       maxScore: maxScore,
       teacherId: currentUser!.id,
       createdAt: DateTime.now(),
-    );
-    _grades.add(grade);
-    if (cloudSyncEnabled) backend.addGrade(grade);
-    _pushNotification(studentId, 'نمرهٔ جدید', '$subject: $score از $maxScore');
-    final parent = _users.values.where((u) => u.childIds.contains(studentId)).firstOrNull;
-    if (parent != null) _pushNotification(parent.id, 'نمرهٔ جدید', '$subject: $score از $maxScore');
+    ));
+
+    _notify(studentId, 'نمرهٔ جدید', '$subject: $score از $maxScore');
+    final parent = _users.values
+        .where((u) => u.childIds.contains(studentId))
+        .firstOrNull;
+    if (parent != null) {
+      _notify(parent.id, 'نمرهٔ جدید', '$subject: $score از $maxScore');
+    }
     notifyListeners();
   }
 
@@ -200,23 +190,25 @@ class AppState extends ChangeNotifier {
     required AttendanceStatus status,
     String note = '',
   }) {
-    final existing = _attendance.indexWhere(
-      (a) => a.studentId == studentId && _sameDay(a.date, DateTime.now()),
+    final now = DateTime.now();
+    final index = _attendance.indexWhere(
+      (a) => a.studentId == studentId && _sameDay(a.date, now),
     );
+
     final record = AttendanceRecord(
-      id: existing >= 0 ? _attendance[existing].id : 'at${_attendance.length + 1}',
+      id: index >= 0 ? _attendance[index].id : 'at${_attendance.length + 1}',
       classId: classId,
       studentId: studentId,
-      date: DateTime.now(),
+      date: now,
       status: status,
       note: note,
     );
-    if (existing >= 0) {
-      _attendance[existing] = record;
+
+    if (index >= 0) {
+      _attendance[index] = record;
     } else {
       _attendance.add(record);
     }
-    if (cloudSyncEnabled) backend.saveAttendance(record);
     notifyListeners();
   }
 
@@ -226,7 +218,7 @@ class AppState extends ChangeNotifier {
     required String body,
     String audience = 'همه',
   }) {
-    final announcement = Announcement(
+    _announcements.add(Announcement(
       id: 'an${_announcements.length + 1}',
       classId: classId,
       teacherId: currentUser!.id,
@@ -234,17 +226,18 @@ class AppState extends ChangeNotifier {
       body: body,
       createdAt: DateTime.now(),
       audience: audience,
-    );
-    _announcements.add(announcement);
-    if (cloudSyncEnabled) backend.createAnnouncement(announcement);
+    ));
+
     final schoolClass = _classes[classId]!;
     for (final studentId in schoolClass.studentIds) {
       if (audience == 'همه' || audience == 'دانش‌آموزان') {
-        _pushNotification(studentId, 'اطلاعیه', title);
+        _notify(studentId, 'اطلاعیه', title);
       }
-      final parent = _users.values.where((u) => u.childIds.contains(studentId)).firstOrNull;
+      final parent = _users.values
+          .where((u) => u.childIds.contains(studentId))
+          .firstOrNull;
       if (parent != null && (audience == 'همه' || audience == 'والدین')) {
-        _pushNotification(parent.id, 'اطلاعیه', title);
+        _notify(parent.id, 'اطلاعیه', title);
       }
     }
     notifyListeners();
@@ -252,9 +245,14 @@ class AppState extends ChangeNotifier {
 
   String openThreadWith(String otherUserId) {
     final current = currentUser!;
-    final existing = _threads.where((t) =>
-        t.participantIds.contains(current.id) && t.participantIds.contains(otherUserId)).firstOrNull;
+    final existing = _threads
+        .where((t) =>
+            t.participantIds.contains(current.id) &&
+            t.participantIds.contains(otherUserId))
+        .firstOrNull;
+
     if (existing != null) return existing.id;
+
     final id = 't${_threads.length + 1}';
     _threads.add(MessageThread(
       id: id,
@@ -267,25 +265,25 @@ class AppState extends ChangeNotifier {
 
   void sendMessage(String threadId, String text) {
     if (text.trim().isEmpty || currentUser == null) return;
-    final message = Message(
+
+    _messages.add(Message(
       id: 'm${_messages.length + 1}',
       threadId: threadId,
       senderId: currentUser!.id,
       text: text.trim(),
       createdAt: DateTime.now(),
-    );
-    _messages.add(message);
-    if (cloudSyncEnabled) backend.sendMessage(message);
+    ));
+
     final thread = _threads.firstWhere((t) => t.id == threadId);
     for (final participant in thread.participantIds) {
       if (participant != currentUser!.id) {
-        _pushNotification(participant, 'پیام جدید', text.trim());
+        _notify(participant, 'پیام جدید', text.trim());
       }
     }
     notifyListeners();
   }
 
-  void _pushNotification(String userId, String title, String body) {
+  void _notify(String userId, String title, String body) {
     _notifications.add(AppNotification(
       id: 'n${_notifications.length + 1}',
       userId: userId,
@@ -333,6 +331,7 @@ class AppState extends ChangeNotifier {
       email: 'school@edu.ir',
       role: UserRole.school,
     );
+
     _users.addAll({
       teacher.id: teacher,
       student.id: student,
@@ -340,13 +339,15 @@ class AppState extends ChangeNotifier {
       student2.id: student2,
       school.id: school,
     });
+
     _classes['c1'] = const SchoolClass(
       id: 'c1',
       name: 'پایهٔ هفتم - کلاس A',
       grade: 'هفتم',
       teacherId: 'u1',
-      studentIds: ['u2'],
+      studentIds: ['u2', 'u4'],
     );
+
     _assignments.add(Assignment(
       id: 'a1',
       classId: 'c1',
@@ -356,6 +357,7 @@ class AppState extends ChangeNotifier {
       dueDate: DateTime.now().add(const Duration(days: 2)),
       resourceUrl: 'https://example.com/math.pdf',
     ));
+
     _grades.add(const Grade(
       id: 'g1',
       classId: 'c1',
@@ -366,6 +368,7 @@ class AppState extends ChangeNotifier {
       teacherId: 'u1',
       createdAt: DateTime.now(),
     ));
+
     _attendance.add(AttendanceRecord(
       id: 'at1',
       classId: 'c1',
@@ -373,6 +376,7 @@ class AppState extends ChangeNotifier {
       date: DateTime.now(),
       status: AttendanceStatus.present,
     ));
+
     _announcements.add(Announcement(
       id: 'an1',
       classId: 'c1',
@@ -381,23 +385,54 @@ class AppState extends ChangeNotifier {
       body: 'جلسهٔ اولیا روز پنجشنبه ساعت ۱۷ برگزار می‌شود.',
       createdAt: DateTime.now(),
     ));
-    const threadId = 't1';
+
     _threads.add(const MessageThread(
-      id: threadId,
+      id: 't1',
       participantIds: ['u1', 'u2'],
       title: 'گفتگو با خانم رضایی',
     ));
     _messages.add(Message(
       id: 'm1',
-      threadId: threadId,
+      threadId: 't1',
       senderId: 'u1',
       text: 'سلام علی، تکلیف ریاضی را فراموش نکن.',
       createdAt: DateTime.now(),
     ));
-  }
 
-  AppState() {
-    _seed();
+    _threads.add(const MessageThread(
+      id: 't2',
+      participantIds: ['u1', 'u3', 'u5'],
+      title: 'گروه والدین، معلم و مدرسه',
+    ));
+    _messages.add(Message(
+      id: 'm2',
+      threadId: 't2',
+      senderId: 'u5',
+      text: 'سلام والدین گرامی، جلسهٔ اولیا و مربیان پنجشنبه ساعت ۱۷ برگزار می‌شود.',
+      createdAt: DateTime.now(),
+    ));
+
+    _threads.add(const MessageThread(
+      id: 't3',
+      participantIds: ['u3', 'u5'],
+      title: 'گفتگوی والد و مدرسه',
+    ));
+    _messages.add(Message(
+      id: 'm3',
+      threadId: 't3',
+      senderId: 'u3',
+      text: 'سلام، برای هماهنگی جلسه نیاز به راهنمایی دارم.',
+      createdAt: DateTime.now(),
+    ));
   }
 }
 
+class AppStateScope extends InheritedNotifier<AppState> {
+  const AppStateScope({
+    super.key,
+    required AppState state,
+    required super.child,
+  }) : super(notifier: state);
+
+  AppState get state => notifier!;
+}

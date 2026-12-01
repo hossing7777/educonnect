@@ -20,7 +20,11 @@ jobs:
         with:
           channel: stable
 
-      - name: Create Flutter project files
+      - name: Remove incompatible platform folders
+        run: |
+          rm -rf android ios
+
+      - name: Create Flutter project
         run: flutter create . --org ir.educonnect --project-name educonnect
 
       - name: Install dependencies

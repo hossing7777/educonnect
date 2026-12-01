@@ -47,7 +47,7 @@ class AppScaffold extends StatelessWidget {
       appBar: AppBar(
         title: Text(title),
         actions: [
-          const NotificationsButton(),
+          NotificationsButton(),
           IconButton(
             tooltip: 'خروج',
             icon: const Icon(Icons.logout),

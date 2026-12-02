@@ -1,8 +1,11 @@
+import 'firebase_init.dart';
 import 'package:flutter/material.dart';
 import 'package:educonnect/data/app_state.dart';
 import 'package:educonnect/presentation/screens/login_screen.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await initFirebase();
   runApp(const EduConnectApp());
 }
 
